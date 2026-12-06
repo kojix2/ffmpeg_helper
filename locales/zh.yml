@@ -48,7 +48,7 @@ zh:
     mute: "不包含音频"
     overwrite: "覆盖现有输出文件"
     strip_metadata: "移除元数据"
-    ready_open: "就绪 — 请打开文件"
+    ready_open: "就绪 — 打开或拖入文件"
     media_placeholder: "源文件信息将在此显示。"
     files: "文件"
     format: "输出格式"

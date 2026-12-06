@@ -48,7 +48,7 @@ ja:
     mute: "音声を含めない"
     overwrite: "既存の出力ファイルを上書きする"
     strip_metadata: "メタデータを削除する"
-    ready_open: "準備完了 — ファイルを開いてください"
+    ready_open: "ファイルを開くか、ウィンドウにドロップしてください"
     media_placeholder: "素材の情報はここに表示されます。"
     files: "ファイル"
     format: "出力形式"

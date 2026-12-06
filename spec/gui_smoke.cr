@@ -2,6 +2,19 @@
 require "file/tempfile"
 require "../src/app"
 
+module UIng::Drop::Target
+  # Invoke the registered UIng callback without a desktop drag gesture.
+  def simulate_file_drop(paths : Array(String)) : Bool
+    handler = drop_handler || raise "missing file drop handler"
+    raise "drop handler must accept only files" unless handler.accepts == UIng::Drop::Format::Files
+    context = @drop_context || raise "missing file drop context"
+    files = paths.map(&.to_unsafe)
+    info = UIng::LibUI::DropInfo.new(formats: handler.accepts.value, format: UIng::LibUI::DropFormat::Files)
+    data = UIng::LibUI::DropData.new(format: UIng::LibUI::DropFormat::Files, files: files.to_unsafe, file_count: LibC::SizeT.new(files.size))
+    handler.to_unsafe.value.drop.call(pointerof(info), pointerof(data), context.as(Void*)).accepted?
+  end
+end
+
 class FFmpegGUI::Timeline
   getter frame_drawn = false
 
@@ -20,15 +33,21 @@ class FFmpegGUI::Timeline
 end
 
 class FFmpegGUI::App
-  def install_smoke_checks
+  def install_smoke_checks(source : String)
     @timeline.observe_draws
-    phase = 0
+    phase = -1
     started = Time.instant
     UIng.timer(100) do
       if started.elapsed > 15.seconds
         raise "GUI smoke test timed out: phase=#{phase}, probe=#{@probe.try(&.done)}, probe_log=#{@probe.try(&.log)}, preview=#{@preview.message}, pixels=#{!@preview.pixels.nil?}, drawn=#{@timeline.frame_drawn}, job=#{@job.try(&.done)}, status=#{@status.text}"
       end
       case phase
+      when -1
+        folder = File.dirname(source)
+        raise "drop should reject a folder" if @window.simulate_file_drop([folder])
+        raise "drop did not open the first file" unless @timeline.area.simulate_file_drop([folder, source, __FILE__]) && @input.text == source
+        raise "drop should be rejected while probing" if @window.simulate_file_drop([__FILE__])
+        phase = 0
       when 0
         if !@probe && @preview.pixels && @timeline.frame_drawn
           raise "preview tab must be initially visible" unless @tabs.selected == 0
@@ -85,6 +104,7 @@ class FFmpegGUI::App
           refresh
           run_conversion
           raise "conversion did not start" unless @job
+          raise "drop should be rejected while converting" if @timeline.area.simulate_file_drop([source])
           raise "conversion must show the run log" unless @tabs.selected == 3
           phase = 1
         end
@@ -100,18 +120,18 @@ class FFmpegGUI::App
           phase = 2
         end
       end
-      @closed ? 0 : 1
+      !@closed
     end
   end
 
   def verify_smoke
     raise "child still active after close" if @job || @probe || @preview.busy?
     raise "window not closed" unless @closed
-    puts "GUI smoke passed: preview, crop, scrub, trim handles, mark in, fixed sidebar, conversion, cancellation, close"
+    puts "GUI smoke passed: file drop, preview, crop, scrub, trim handles, mark in, fixed sidebar, conversion, cancellation, close"
   end
 end
 
-File.tempfile("uing-gui-smoke", ".mkv") do |source|
+File.tempfile("uing gui smoke 日本語", ".mkv") do |source|
   output = File.join(File.dirname(source.path), "#{File.basename(source.path, ".mkv")}_converted.mp4")
   begin
     status = Process.run("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=12", "-t", "2", "-c:v", "libx264", source.path])
@@ -122,8 +142,8 @@ File.tempfile("uing-gui-smoke", ".mkv") do |source|
         exit 1
       end
       app = FFmpegGUI::App.new
-      app.install_smoke_checks
-      app.run(source.path)
+      app.install_smoke_checks(source.path)
+      app.run
       app.verify_smoke
     end
   ensure

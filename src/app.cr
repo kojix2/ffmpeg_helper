@@ -133,6 +133,7 @@ module FFmpegGUI
         refresh
       end
       @open_item.on_clicked { choose_input }
+      install_file_drop
       @run_item.on_clicked { run_conversion }
       @stop_item.on_clicked { stop }
       command_item.on_clicked { @tabs.selected = 2 }
@@ -168,7 +169,7 @@ module FFmpegGUI
         # Process.wait is notified through Crystal's event loop. Let it run
         # briefly while libui-ng owns the GUI loop.
         Fiber.yield
-        @closed ? 0 : 1
+        !@closed
       end
       UIng.main
     ensure
@@ -438,6 +439,25 @@ module FFmpegGUI
       if path = @window.open_file
         load_input(path)
       end
+    end
+
+    private def install_file_drop
+      handler = UIng::Drop::Handler.new(accepts: :files)
+      handler.over { |_, _| accepts_file_drop? }
+      handler.drop do |_, event|
+        if accepts_file_drop? && (path = event.files.try &.find { |file| file.valid_encoding? && File.file?(file) })
+          load_input(path)
+          true
+        else
+          false
+        end
+      end
+      @window.drop_handler = handler
+      @timeline.area.drop_handler = handler
+    end
+
+    private def accepts_file_drop? : Bool
+      !@job && !@probe && !@closing && !@closed
     end
 
     private def load_input(path)

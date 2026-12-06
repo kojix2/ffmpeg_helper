@@ -14,6 +14,8 @@ make
 bin/ffmpeg_helper
 ```
 
+Open a file from the toolbar or drop it onto the window. If you drop multiple items, FFmpeg Helper opens the first file and skips folders.
+
 Supports English, Japanese, Simplified Chinese, and Spanish (`--lang en|ja|zh|es`). 
 
 [MIT](LICENSE)

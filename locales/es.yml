@@ -48,7 +48,7 @@ es:
     mute: "Excluir audio"
     overwrite: "Sobrescribir archivo existente"
     strip_metadata: "Eliminar metadatos"
-    ready_open: "Listo — abre un archivo"
+    ready_open: "Listo — abre o suelta un archivo"
     media_placeholder: "Aquí aparecerá la información del archivo."
     files: "Archivos"
     format: "Formato de salida"
