@@ -57,11 +57,11 @@ describe FFmpegGUI::Localization do
     en = translations(YAML.parse(File.read(File.expand_path("../locales/en.yml", __DIR__)))["en"])
     ["ja", "zh", "es"].each do |locale|
       translated = translations(YAML.parse(File.read(File.expand_path("../locales/#{locale}.yml", __DIR__)))[locale])
-      en.keys.sort.should eq(translated.keys.sort)
+      en.keys.sort!.should eq(translated.keys.sort!)
       en.each do |key, value|
         value.should_not be_empty
         translated[key].should_not be_empty
-        value.scan(/%\{[^}]+\}/).map(&.[0]).sort.should eq(translated[key].scan(/%\{[^}]+\}/).map(&.[0]).sort)
+        value.scan(/%\{[^}]+\}/).map(&.[0]).sort!.should eq(translated[key].scan(/%\{[^}]+\}/).map(&.[0]).sort!)
       end
     end
   end

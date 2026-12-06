@@ -6,7 +6,9 @@ private def await_preview(preview : FFmpegGUI::Preview, seconds : Float64)
   started = Time.instant
   loop do
     preview.tick
-    break if preview.pixels && preview.time == seconds && !preview.busy?
+    if (pixels = preview.pixels) && preview.time == seconds && !preview.busy?
+      return pixels
+    end
     raise "preview timed out: #{preview.message}" if started.elapsed > 10.seconds
     sleep 10.milliseconds
   end
@@ -21,8 +23,7 @@ if ENV["FFMPEG_INTEGRATION"]? == "1"
         preview = FFmpegGUI::Preview.new
         begin
           preview.request(source.path, 0.0)
-          await_preview(preview, 0.0)
-          first = preview.pixels.not_nil!.dup
+          first = await_preview(preview, 0.0).dup
           first.size.should eq(FFmpegGUI::Preview::WIDTH * FFmpegGUI::Preview::HEIGHT * 4)
           preview.request(source.path, 1.0)
           await_preview(preview, 1.0)

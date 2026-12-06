@@ -18,7 +18,7 @@ integration: deps
 	FFMPEG_INTEGRATION=1 $(CRYSTAL) spec $(CRFLAGS) spec
 
 smoke: deps
-	$(CRYSTAL) run $(CRFLAGS) spec/gui_smoke.cr
+	$(CRYSTAL) run $(CRFLAGS) scripts/gui_smoke.cr
 
 deps:
 	$(SHARDS) check || $(SHARDS) install

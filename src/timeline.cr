@@ -2,12 +2,16 @@ require "./command"
 
 module FFmpegGUI
   class Timeline
+    INK    = {0.88, 0.93, 0.98, 1.0}
+    MUTED  = {0.52, 0.62, 0.72, 1.0}
+    ACCENT = {0.24, 0.83, 0.70, 1.0}
+
     getter area : UIng::Area
     property duration = 0.0
     property from = 0.0
     property ending = 0.0
     property progress = 0.0
-    property running = false
+    property? running = false
     property title = I18n.t!("ui.choose_source")
     property subtitle = ""
     property preview_message = I18n.t!("preview.open_file")
@@ -31,41 +35,54 @@ module FFmpegGUI
       @handler = UIng::Area::Handler.new
       @area = UIng::Area.new(@handler)
       @handler.draw { |_, params| draw(params) }
-      @handler.mouse_event do |_, event|
-        next unless @editable && event.area_width > 64
-        if event.down == 1 && @duration > 0 && event.y.in?((event.area_height - 44)..(event.area_height - 12))
-          begin_drag(event.x, event.area_width)
-        elsif event.down == 1 && @crop_editable
-          begin_crop(event.x, event.y, event.area_width, event.area_height)
-        elsif @drag == :crop && (event.held1_to64 & 1 != 0 || event.up == 1)
+      @handler.mouse_event { |_, event| handle_mouse(event) }
+      @handler.drag_broken { clear_drag }
+      @handler.key_event { |_, event| handle_key(event) }
+    end
+
+    private def handle_mouse(event : UIng::Area::MouseEvent)
+      return unless @editable && event.area_width > 64
+
+      if event.down == 1 && over_trim_bar?(event)
+        begin_drag(event.x, event.area_width)
+      elsif event.down == 1 && @crop_editable
+        begin_crop(event.x, event.y, event.area_width, event.area_height)
+      elsif @drag && (event.held1_to64 & 1 != 0 || event.up == 1)
+        if @drag == :crop
           drag_crop_to(event.x, event.y, event.area_width, event.area_height)
-        elsif @drag && (event.held1_to64 & 1 != 0 || event.up == 1)
+        else
           drag_to(event.x, event.area_width)
         end
-        @crop_anchor = nil if event.up == 1
-        @drag = nil if event.up == 1
       end
-      @handler.drag_broken do
-        @crop_anchor = nil
-        @drag = nil
-      end
-      @handler.key_event do |_, event|
-        next false if event.up? || !@editable || @duration <= 0
-        step = event.modifiers.shift? ? 10.0 : 1.0
-        case event.ext_key
-        when UIng::Area::ExtKey::Left  then seek(@cursor - step)
-        when UIng::Area::ExtKey::Right then seek(@cursor + step)
-        when UIng::Area::ExtKey::Home  then seek(0.0)
-        when UIng::Area::ExtKey::End   then seek(@duration)
-        else
-          case event.key.try &.downcase
-          when 'i' then trim_at_cursor(false)
-          when 'o' then trim_at_cursor(true)
-          else          next false
-          end
+      clear_drag if event.up == 1
+    end
+
+    private def over_trim_bar?(event : UIng::Area::MouseEvent) : Bool
+      @duration > 0 && event.y.in?((event.area_height - 44)..(event.area_height - 12))
+    end
+
+    private def clear_drag : Nil
+      @crop_anchor = nil
+      @drag = nil
+    end
+
+    private def handle_key(event : UIng::Area::KeyEvent) : Bool
+      return false if event.up? || !@editable || @duration <= 0
+
+      step = event.modifiers.shift? ? 10.0 : 1.0
+      case event.ext_key
+      when UIng::Area::ExtKey::Left  then seek(@cursor - step)
+      when UIng::Area::ExtKey::Right then seek(@cursor + step)
+      when UIng::Area::ExtKey::Home  then seek(0.0)
+      when UIng::Area::ExtKey::End   then seek(@duration)
+      else
+        case event.key.try &.downcase
+        when 'i' then trim_at_cursor(false)
+        when 'o' then trim_at_cursor(true)
+        else          return false
         end
-        true
       end
+      true
     end
 
     def editable=(value : Bool)
@@ -103,8 +120,9 @@ module FFmpegGUI
     def drag_crop_to(x : Float64, y : Float64, width : Float64, height : Float64)
       return unless @editable && @drag == :crop
       return unless anchor = @crop_anchor
+      return unless size = @video_size
       return unless point = source_point(x, y, width, height, clamp: true)
-      source_width, source_height = @video_size.not_nil!
+      source_width, source_height = size
       return if (anchor[0] - point[0]).abs < 2 || (anchor[1] - point[1]).abs < 2
       left = Math.min(anchor[0], point[0]).round.to_i.clamp(0, source_width - 2)
       top = Math.min(anchor[1], point[1]).round.to_i.clamp(0, source_height - 2)
@@ -227,19 +245,21 @@ module FFmpegGUI
     end
 
     private def source_point(x : Float64, y : Float64, area_width : Float64, area_height : Float64, clamp = false) : Tuple(Float64, Float64)?
+      return unless size = @video_size
       return unless picture = picture_rect(area_width, area_height)
       px, py, pw, ph = picture
       return if !clamp && (x < px || x > px + pw || y < py || y > py + ph)
-      source_width, source_height = @video_size.not_nil!
+      source_width, source_height = size
       {((x - px) / pw * source_width).clamp(0.0, source_width.to_f),
        ((y - py) / ph * source_height).clamp(0.0, source_height.to_f)}
     end
 
     private def draw_crop(ctx, area_width : Float64, area_height : Float64)
       return unless selected = @crop
+      return unless size = @video_size
       return unless picture = picture_rect(area_width, area_height)
       px, py, pw, ph = picture
-      source_width, source_height = @video_size.not_nil!
+      source_width, source_height = size
       left = px + selected.x / source_width * pw
       top = py + selected.y / source_height * ph
       right = left + selected.width / source_width * pw
@@ -260,43 +280,48 @@ module FFmpegGUI
       ctx = params.context
       w, h = params.area_width, params.area_height
       return if w < 160 || h < 100
-      ink = {0.88, 0.93, 0.98, 1.0}
-      muted = {0.52, 0.62, 0.72, 1.0}
-      accent = {0.24, 0.83, 0.70, 1.0}
       rect(ctx, 0, 0, w, h, {0.055, 0.085, 0.13, 1.0})
-      text(ctx, @title, 24, 10, w - 48, @heading, ink)
+      text(ctx, @title, 24, 10, w - 48, @heading, INK)
+      draw_preview(ctx, w, h)
+      draw_trim_bar(ctx, w, h)
+    end
+
+    private def draw_preview(ctx, w : Float64, h : Float64)
       preview_h = h - 104
-      if preview_h >= 40
-        preview_w = (w - 64) * 0.62
-        rect(ctx, 24, 40, preview_w, preview_h, {0.025, 0.035, 0.055, 1.0})
-        if frame = @frame
-          scale = Math.min(preview_w / Preview::WIDTH, preview_h / Preview::HEIGHT)
-          iw, ih = Preview::WIDTH * scale, Preview::HEIGHT * scale
-          ctx.draw_image(frame, 24 + (preview_w - iw) / 2, 40 + (preview_h - ih) / 2, iw, ih)
-          draw_crop(ctx, w, h)
-        else
-          text(ctx, @preview_message, 36, 48, preview_w - 24, @font, muted)
-        end
-        x = preview_w + 44
-        text(ctx, I18n.t!("timeline.displayed_frame", time: Timeline.time(@frame_time)), x, 42, w - x - 24, @font, ink) if @frame
-        text(ctx, @preview_message, x, 65, w - x - 24, @font, muted)
-        if preview_h >= 105
-          text(ctx, I18n.t!("timeline.selection", time: Timeline.time(Math.max(0.0, @ending - @from))), x, 100, w - x - 24, @heading, accent)
-          text(ctx, @subtitle, x, 128, w - x - 24, @font, muted) if preview_h >= 135
-          if @video_size && preview_h >= 170
-            crop_status = if @crop_editable
-                            if selected = @crop
-                              I18n.t!("timeline.crop_selected", width: selected.width, height: selected.height, x: selected.x, y: selected.y)
-                            else
-                              I18n.t!("timeline.crop_hint")
-                            end
-                          else
-                            I18n.t!("timeline.crop_unavailable")
-                          end
-            text(ctx, crop_status, x, 155, w - x - 24, @font, @crop_editable ? accent : muted)
-          end
-        end
+      return if preview_h < 40
+
+      preview_w = (w - 64) * 0.62
+      rect(ctx, 24, 40, preview_w, preview_h, {0.025, 0.035, 0.055, 1.0})
+      if frame = @frame
+        scale = Math.min(preview_w / Preview::WIDTH, preview_h / Preview::HEIGHT)
+        iw, ih = Preview::WIDTH * scale, Preview::HEIGHT * scale
+        ctx.draw_image(frame, 24 + (preview_w - iw) / 2, 40 + (preview_h - ih) / 2, iw, ih)
+        draw_crop(ctx, w, h)
+      else
+        text(ctx, @preview_message, 36, 48, preview_w - 24, @font, MUTED)
       end
+      draw_preview_details(ctx, preview_w + 44, w, preview_h)
+    end
+
+    private def draw_preview_details(ctx, x : Float64, w : Float64, preview_h : Float64)
+      text(ctx, I18n.t!("timeline.displayed_frame", time: Timeline.time(@frame_time)), x, 42, w - x - 24, @font, INK) if @frame
+      text(ctx, @preview_message, x, 65, w - x - 24, @font, MUTED)
+      return if preview_h < 105
+
+      text(ctx, I18n.t!("timeline.selection", time: Timeline.time(Math.max(0.0, @ending - @from))), x, 100, w - x - 24, @heading, ACCENT)
+      text(ctx, @subtitle, x, 128, w - x - 24, @font, MUTED) if preview_h >= 135
+      if @video_size && preview_h >= 170
+        text(ctx, crop_status, x, 155, w - x - 24, @font, @crop_editable ? ACCENT : MUTED)
+      end
+    end
+
+    private def crop_status : String
+      return I18n.t!("timeline.crop_unavailable") unless @crop_editable
+      return I18n.t!("timeline.crop_hint") unless selected = @crop
+      I18n.t!("timeline.crop_selected", width: selected.width, height: selected.height, x: selected.x, y: selected.y)
+    end
+
+    private def draw_trim_bar(ctx, w : Float64, h : Float64)
       y = h - 36
       bar_width = w - 48
       rect(ctx, 24, y, bar_width, 16, {0.13, 0.20, 0.27, 1.0})
@@ -304,16 +329,16 @@ module FFmpegGUI
         left = (@from / @duration).clamp(0.0, 1.0)
         right = (@ending / @duration).clamp(left, 1.0)
         rect(ctx, 24 + left * bar_width, y, (right - left) * bar_width, 16, {0.12, 0.40, 0.40, 1.0})
-        rect(ctx, 20 + left * bar_width, y - 4, 8, 24, accent)
-        rect(ctx, 20 + right * bar_width, y - 4, 8, 24, accent)
-        position = @running ? left + (right - left) * @progress.clamp(0.0, 1.0) : (@cursor / @duration).clamp(0.0, 1.0)
+        rect(ctx, 20 + left * bar_width, y - 4, 8, 24, ACCENT)
+        rect(ctx, 20 + right * bar_width, y - 4, 8, 24, ACCENT)
+        position = running? ? left + (right - left) * @progress.clamp(0.0, 1.0) : (@cursor / @duration).clamp(0.0, 1.0)
         rect(ctx, 24 + position * bar_width - 1, y - 6, 2, 28, {1.0, 0.78, 0.30, 1.0})
       end
       column_width = bar_width / 4
-      text(ctx, I18n.t!("timeline.position", time: Timeline.time(@cursor)), 24, h - 59, column_width, @font, ink)
-      text(ctx, "IN #{Timeline.time(@from)}", 24 + column_width, h - 59, column_width, @font, accent)
-      text(ctx, "OUT #{Timeline.time(@ending)}", 24 + column_width * 2, h - 59, column_width, @font, accent)
-      text(ctx, I18n.t!("timeline.total", time: Timeline.time(@duration)), 24 + column_width * 3, h - 59, column_width, @font, muted)
+      text(ctx, I18n.t!("timeline.position", time: Timeline.time(@cursor)), 24, h - 59, column_width, @font, INK)
+      text(ctx, "IN #{Timeline.time(@from)}", 24 + column_width, h - 59, column_width, @font, ACCENT)
+      text(ctx, "OUT #{Timeline.time(@ending)}", 24 + column_width * 2, h - 59, column_width, @font, ACCENT)
+      text(ctx, I18n.t!("timeline.total", time: Timeline.time(@duration)), 24 + column_width * 3, h - 59, column_width, @font, MUTED)
     end
   end
 end

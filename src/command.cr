@@ -48,15 +48,15 @@ module FFmpegGUI
     property audio_bitrate = 192
     property audio_sample_rate = 0
     property audio_channels = 0
-    property mute = false
+    property? mute = false
     property start = ""
     property finish = ""
-    property overwrite = false
-    property strip_metadata = false
+    property? overwrite = false
+    property? strip_metadata = false
     property crop : Crop?
 
     def self.seconds(text : String) : Float64?
-      return nil if text.strip.empty?
+      return if text.strip.empty?
       parts = text.strip.split(':')
       raise ArgumentError.new(I18n.t!("settings.time_format")) unless 1 <= parts.size <= 3
       values = parts.map do |part|
@@ -77,15 +77,23 @@ module FFmpegGUI
     end
 
     def validate!(total : Float64? = nil)
+      validate_paths!
+      validate_trim!(total)
+    end
+
+    private def validate_paths!
       raise ArgumentError.new(I18n.t!("settings.input_required")) unless File.file?(input)
       raise ArgumentError.new(I18n.t!("settings.output_required")) if output.empty?
       raise ArgumentError.new(I18n.t!("settings.output_directory")) unless Dir.exists?(File.dirname(File.expand_path(output)))
       same = File.expand_path(input) == File.expand_path(output)
       same ||= File.exists?(output) && File.same?(input, output, follow_symlinks: true)
       raise ArgumentError.new(I18n.t!("settings.distinct_files")) if same
-      raise ArgumentError.new(I18n.t!("settings.output_exists")) if File.exists?(output) && !overwrite
+      raise ArgumentError.new(I18n.t!("settings.output_exists")) if File.exists?(output) && !overwrite?
       expected = ".#{PRESETS[preset].extension}"
       raise ArgumentError.new(I18n.t!("settings.extension", extension: expected)) unless File.extname(output).downcase == expected
+    end
+
+    private def validate_trim!(total : Float64?)
       from = Settings.seconds(start) || 0.0
       ending = Settings.seconds(finish)
       raise ArgumentError.new(I18n.t!("settings.end_after_start")) if ending && ending <= from
@@ -94,58 +102,80 @@ module FFmpegGUI
     end
 
     def args : Array(String)
-      if selected_crop = crop
-        raise ArgumentError.new(I18n.t!("settings.crop_requires_reencoding")) unless preset.in?(0, 1, 4, 6)
-        raise ArgumentError.new(I18n.t!("settings.crop_invalid")) unless selected_crop.valid?
-      end
-      from = Settings.seconds(start)
-      ending = Settings.seconds(finish)
-      raise ArgumentError.new(I18n.t!("settings.end_after_start")) if ending && ending <= (from || 0.0)
-      args = ["-hide_banner", "-nostdin", overwrite ? "-y" : "-n", "-progress", "pipe:1", "-nostats"]
-      args.concat(["-ss", from.to_s]) if from && from > 0
-      args.concat(["-i", File.expand_path(input.empty? ? "input.mp4" : input)])
-      args.concat(["-t", (ending - (from || 0.0)).to_s]) if ending
+      validate_crop!
+      args = ["-hide_banner", "-nostdin", overwrite? ? "-y" : "-n", "-progress", "pipe:1", "-nostats"]
+      append_input_options(args)
       case preset
       when 0, 1, 6
-        args.concat(["-map", "0:v:0", "-map", "0:a:0?"])
-        if preset == 0
-          args.concat(["-c:v", "libx264", "-preset", speed, "-crf", crf.to_s, "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
-        elsif preset == 1
-          args.concat(["-c:v", "libvpx-vp9", "-crf", crf.to_s, "-b:v", "0", "-pix_fmt", "yuv420p"])
-        else
-          args.concat(["-c:v", "libx265", "-preset", speed, "-crf", crf.to_s, "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-tag:v", "hvc1"])
-        end
-        filters = [] of String
-        filters << crop.not_nil!.filter if crop
-        filters << (width > 0 ? "scale=#{width}:-2" : "scale=trunc(iw/2)*2:trunc(ih/2)*2")
-        filters << "fps=#{fps}" if fps > 0
-        args.concat(["-vf", filters.join(',')])
-        if mute
-          args << "-an"
-        else
-          args.concat(["-c:a", preset == 1 ? "libopus" : "aac", "-b:a", "#{audio_bitrate}k"])
-          append_audio_options(args)
-        end
+        append_video_encoding(args)
       when 2, 3, 7
-        codec = {2 => "libmp3lame", 3 => "pcm_s16le", 7 => "flac"}[preset]
-        args.concat(["-map", "0:a:0", "-vn", "-c:a", codec])
-        args.concat(["-b:a", "#{audio_bitrate}k"]) if preset == 2
-        append_audio_options(args)
+        append_audio_encoding(args)
       when 4
-        filters = [] of String
-        filters << crop.not_nil!.filter if crop
-        filters << "fps=#{fps}" if fps > 0
-        filters << "scale=#{width}:-1:flags=lanczos" if width > 0
-        filters << "split[a][b];[a]palettegen[p];[b][p]paletteuse"
-        args.concat(["-map", "0:v:0", "-an", "-vf",
-                     filters.join(','),
-                     "-loop", "0"])
+        append_gif_encoding(args)
       when 5
         args.concat(["-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy"])
-        args << "-an" if mute
+        args << "-an" if mute?
       end
-      args.concat(["-map_metadata", "-1"]) if strip_metadata
+      args.concat(["-map_metadata", "-1"]) if strip_metadata?
       args << File.expand_path(output.empty? ? "output.#{PRESETS[preset].extension}" : output)
+    end
+
+    private def append_input_options(args : Array(String))
+      from = Settings.seconds(start) || 0.0
+      ending = Settings.seconds(finish)
+      raise ArgumentError.new(I18n.t!("settings.end_after_start")) if ending && ending <= from
+      args.concat(["-ss", from.to_s]) if from > 0
+      args.concat(["-i", File.expand_path(input.empty? ? "input.mp4" : input)])
+      args.concat(["-t", (ending - from).to_s]) if ending
+    end
+
+    private def validate_crop!
+      return unless selected = crop
+      raise ArgumentError.new(I18n.t!("settings.crop_requires_reencoding")) unless preset.in?(0, 1, 4, 6)
+      raise ArgumentError.new(I18n.t!("settings.crop_invalid")) unless selected.valid?
+    end
+
+    private def append_video_encoding(args : Array(String))
+      args.concat(["-map", "0:v:0", "-map", "0:a:0?"])
+      case preset
+      when 0
+        args.concat(["-c:v", "libx264", "-preset", speed, "-crf", crf.to_s, "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
+      when 1
+        args.concat(["-c:v", "libvpx-vp9", "-crf", crf.to_s, "-b:v", "0", "-pix_fmt", "yuv420p"])
+      else
+        args.concat(["-c:v", "libx265", "-preset", speed, "-crf", crf.to_s, "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-tag:v", "hvc1"])
+      end
+      filters = [] of String
+      if selected = crop
+        filters << selected.filter
+      end
+      filters << (width > 0 ? "scale=#{width}:-2" : "scale=trunc(iw/2)*2:trunc(ih/2)*2")
+      filters << "fps=#{fps}" if fps > 0
+      args.concat(["-vf", filters.join(',')])
+      if mute?
+        args << "-an"
+      else
+        args.concat(["-c:a", preset == 1 ? "libopus" : "aac", "-b:a", "#{audio_bitrate}k"])
+        append_audio_options(args)
+      end
+    end
+
+    private def append_audio_encoding(args : Array(String))
+      codec = {2 => "libmp3lame", 3 => "pcm_s16le", 7 => "flac"}[preset]
+      args.concat(["-map", "0:a:0", "-vn", "-c:a", codec])
+      args.concat(["-b:a", "#{audio_bitrate}k"]) if preset == 2
+      append_audio_options(args)
+    end
+
+    private def append_gif_encoding(args : Array(String))
+      filters = [] of String
+      if selected = crop
+        filters << selected.filter
+      end
+      filters << "fps=#{fps}" if fps > 0
+      filters << "scale=#{width}:-1:flags=lanczos" if width > 0
+      filters << "split[a][b];[a]palettegen[p];[b][p]paletteuse"
+      args.concat(["-map", "0:v:0", "-an", "-vf", filters.join(','), "-loop", "0"])
     end
 
     private def append_audio_options(args : Array(String))

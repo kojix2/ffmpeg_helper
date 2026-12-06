@@ -42,7 +42,8 @@ if ENV["FFMPEG_INTEGRATION"]? == "1"
             wait_for(probe)
             probe.success.should be_true
             info = FFmpegGUI::MediaInfo.parse(probe.output)
-            info.duration.not_nil!.should be > 0
+            duration = info.duration || raise "ffprobe did not supply duration for #{preset.title}"
+            duration.should be > 0
           end
         end
       end

@@ -8,7 +8,7 @@ describe FFmpegGUI::Settings do
     settings.input = File.expand_path("a '日本語'; $(touch nope).mp4", Dir.tempdir)
     settings.output = File.expand_path("my output.mp4", Dir.tempdir)
     args = settings.args
-    args[args.index("-i").not_nil! + 1].should eq(settings.input)
+    args[args.index!("-i") + 1].should eq(settings.input)
     args.last.should eq(settings.output)
     command = settings.command
     {% if flag?(:win32) %}
@@ -26,9 +26,9 @@ describe FFmpegGUI::Settings do
     settings.start = "00:01:02.5"
     settings.finish = "70"
     args = settings.args
-    args[args.index("-ss").not_nil! + 1].should eq("62.5")
-    args[args.index("-t").not_nil! + 1].should eq("7.5")
-    args.index("-ss").not_nil!.should be < args.index("-i").not_nil!
+    args[args.index!("-ss") + 1].should eq("62.5")
+    args[args.index!("-t") + 1].should eq("7.5")
+    args.index!("-ss").should be < args.index!("-i")
     settings.duration(120.0).should eq(7.5)
   end
 
@@ -80,8 +80,8 @@ describe FFmpegGUI::Settings do
     [0, 1, 2, 3, 6, 7].each do |preset|
       settings.preset = preset
       args = settings.args
-      args[args.index("-ar").not_nil! + 1].should eq("44100")
-      args[args.index("-ac").not_nil! + 1].should eq("1")
+      args[args.index!("-ar") + 1].should eq("44100")
+      args[args.index!("-ac") + 1].should eq("1")
     end
     settings.mute = true
     settings.preset = 0
@@ -100,11 +100,11 @@ describe FFmpegGUI::Settings do
     settings.width = 128
     [0, 1, 6].each do |preset|
       settings.preset = preset
-      filter = settings.args[settings.args.index("-vf").not_nil! + 1]
+      filter = settings.args[settings.args.index!("-vf") + 1]
       filter.should start_with("crop=80:54:16:18:exact=1,scale=")
     end
     settings.preset = 4
-    filter = settings.args[settings.args.index("-vf").not_nil! + 1]
+    filter = settings.args[settings.args.index!("-vf") + 1]
     filter.should start_with("crop=80:54:16:18:exact=1,")
     filter.should contain("palettegen")
     settings.preset = 5

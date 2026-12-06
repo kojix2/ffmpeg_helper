@@ -47,10 +47,10 @@ module FFmpegGUI
         job.tick
         job.cancel if @started.elapsed > 10.seconds
         return unless job.done
-        if @active == @requested && @requested
+        if (request = @requested) && @active == request
           if job.success && (pixels = job.pixels)
             @pixels = pixels
-            @time = @requested.not_nil![1]
+            @time = request[1]
             @message = I18n.t!("preview.source_frame")
           else
             @pixels = nil

@@ -19,7 +19,7 @@ jobs:
       - name: Install Crystal dependencies
         run: shards install
       - name: Check formatting
-        run: crystal tool format --check ffmpeg_helper.cr src spec
+        run: crystal tool format --check ffmpeg_helper.cr src spec scripts
       - name: Build
         run: make build
       - name: Run tests

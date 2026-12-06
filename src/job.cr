@@ -60,7 +60,7 @@ module FFmpegGUI
 
     def cancel
       process = @mutex.synchronize do
-        next nil if @done || @cancelled
+        next if @done || @cancelled
         @cancelled = true
         @cancel_at = Time.instant
         @process

@@ -201,13 +201,7 @@ module FFmpegGUI
       else
         24.times do |y|
           24.times do |x|
-            inside = case kind
-                     when :play then x >= 6 && x <= 18 && (y - 12).abs <= (18 - x) * 0.7
-                     when :stop then x.in?(6..17) && y.in?(6..17)
-                     when :open then (x.in?(3..20) && y.in?(8..19)) || (x.in?(3..10) && y.in?(5..8))
-                     else            (x.in?(4..8) || x.in?(15..19)) && ((y - 12).abs - (x < 12 ? 8 - x : x - 15)).abs < 2
-                     end
-            next unless inside
+            next unless icon_contains?(kind, x, y)
             offset = (y * 24 + x) * 4
             pixels[offset] = kind == :stop ? 216_u8 : 36_u8
             pixels[offset + 1] = kind == :stop ? 80_u8 : 143_u8
@@ -220,6 +214,15 @@ module FFmpegGUI
       image.append(pixels, 24, 24, 24 * 4)
       @icons << image
       image
+    end
+
+    private def icon_contains?(kind : Symbol, x : Int32, y : Int32) : Bool
+      case kind
+      when :play then x.in?(6..18) && (y - 12).abs <= (18 - x) * 0.7
+      when :stop then x.in?(6..17) && y.in?(6..17)
+      when :open then (x.in?(3..20) && y.in?(8..19)) || (x.in?(3..10) && y.in?(5..8))
+      else            (x.in?(4..8) || x.in?(15..19)) && ((y - 12).abs - (x < 12 ? 8 - x : x - 15)).abs < 2
+      end
     end
 
     private def draw_info_icon(pixels : Bytes)
@@ -346,23 +349,23 @@ module FFmpegGUI
     end
 
     private def settings : Settings
-      Settings.new.tap do |s|
-        s.input = @input.text.to_s
-        s.output = @output.text.to_s
-        s.preset = @preset
-        s.crf = @quality.value
-        s.speed = SPEEDS[@speed.selected || 2]
-        s.width = WIDTHS[@width.selected || 0]
-        s.fps = RATES[@fps.selected || 0]
-        s.audio_bitrate = BITRATES[@bitrate.selected || 2]
-        s.audio_sample_rate = SAMPLE_RATES[@sample_rate.selected || 0]
-        s.audio_channels = CHANNELS[@channels.selected || 0]
-        s.mute = @mute.checked?
-        s.start = @start.text.to_s
-        s.finish = @finish.text.to_s
-        s.overwrite = @overwrite.checked?
-        s.strip_metadata = @metadata.checked?
-        s.crop = @timeline.crop if @preset.in?(0, 1, 4, 6)
+      Settings.new.tap do |values|
+        values.input = @input.text.to_s
+        values.output = @output.text.to_s
+        values.preset = @preset
+        values.crf = @quality.value
+        values.speed = SPEEDS[@speed.selected || 2]
+        values.width = WIDTHS[@width.selected || 0]
+        values.fps = RATES[@fps.selected || 0]
+        values.audio_bitrate = BITRATES[@bitrate.selected || 2]
+        values.audio_sample_rate = SAMPLE_RATES[@sample_rate.selected || 0]
+        values.audio_channels = CHANNELS[@channels.selected || 0]
+        values.mute = @mute.checked?
+        values.start = @start.text.to_s
+        values.finish = @finish.text.to_s
+        values.overwrite = @overwrite.checked?
+        values.strip_metadata = @metadata.checked?
+        values.crop = @timeline.crop if @preset.in?(0, 1, 4, 6)
       end
     end
 
@@ -376,7 +379,8 @@ module FFmpegGUI
       @timeline.ending = Settings.seconds(s.finish) || @duration || 0.0
       name = File.basename(s.input)
       @timeline.title = s.input.empty? ? I18n.t!("ui.choose_source") : (name.size > 48 ? name[0, 45] + "…" : name)
-      @timeline.subtitle = "#{PRESETS[@preset].title}    /    #{@duration ? Timeline.time(@duration.not_nil!) : I18n.t!("ui.duration_unknown")}"
+      duration = @duration.try { |value| Timeline.time(value) } || I18n.t!("ui.duration_unknown")
+      @timeline.subtitle = "#{PRESETS[@preset].title}    /    #{duration}"
       @timeline.area.queue_redraw_all
     rescue ex : ArgumentError
       replace_read_only_text(@command, ex.message.to_s)
@@ -484,7 +488,8 @@ module FFmpegGUI
       path = @input.text.to_s
       return unless File.file?(path)
       # Seeking exactly to EOF can return no frame.
-      time = @duration ? seconds.clamp(0.0, Math.max(0.0, @duration.not_nil! - 0.1)) : seconds
+      duration = @duration
+      time = duration ? seconds.clamp(0.0, Math.max(0.0, duration - 0.1)) : seconds
       @preview.request(path, time)
     end
 
@@ -560,62 +565,82 @@ module FFmpegGUI
     end
 
     private def tick
-      if probe = @probe
-        probe.tick
-        probe.cancel if Time.instant - @probe_started > 15.seconds
-        if probe.done
-          if probe.success
-            begin
-              media = MediaInfo.parse(probe.output)
-              @duration = media.duration
-              @has_video = media.video
-              @timeline.video_size = media.video_size
-              @preview.clear(I18n.t!("ui.audio_timeline")) unless media.video
-              @info.text = I18n.t!("ui.media_details", path: @probe_path, duration: @duration ? Timeline.time(@duration.not_nil!) : I18n.t!("ui.unknown"), summary: media.summary)
-              @status.text = I18n.t!("ui.ready_convert")
-            rescue ex
-              @info.text = I18n.t!("ui.media_parse_error", error: ex.message.to_s)
-            end
-          else
-            @info.text = I18n.t!("ui.probe_error", log: probe.log[-2000..]? || probe.log)
-            @status.text = I18n.t!("ui.probe_stopped")
-          end
-          @probe = nil
-          busy(false)
-        end
+      tick_probe
+      tick_conversion
+      tick_preview
+      if @closing && !@job && !@probe && !@preview.busy?
+        cleanup
+        @window.destroy
+        UIng.quit
       end
-      if job = @job
-        job.tick
-        if @last_log != job.log
-          @last_log = job.log
-          replace_read_only_text(@log, @last_log)
-        end
-        ratio = @run_duration.try { |duration| duration > 0 ? (job.seconds / duration).clamp(0.0, 0.99) : 0.0 }
-        if ratio
-          @timeline.progress = ratio
-          @progress.value = (ratio * 100).to_i
-        end
-        state = I18n.t!(job.cancelled ? "ui.job_stopping" : "ui.job_converting")
-        @status.text = if ratio
-                         I18n.t!("ui.job_progress", state: state, progress: (ratio * 100).to_i, time: Timeline.time(job.seconds), speed: job.speed)
-                       else
-                         I18n.t!("ui.job_progress_unknown", state: state, time: Timeline.time(job.seconds), speed: job.speed)
-                       end
-        @timeline.area.queue_redraw_all
-        if job.done
-          @progress.value = job.success ? 100 : 0
-          @timeline.progress = 1.0 if job.success
-          @status.text = if job.success
-                           I18n.t!("ui.complete", path: @output.text.to_s)
-                         elsif job.cancelled
-                           I18n.t!("ui.cancelled")
-                         else
-                           I18n.t!("ui.failed", code: job.exit_code.to_s)
-                         end
-          @job = nil
-          busy(false)
-        end
+    end
+
+    private def tick_probe
+      return unless probe = @probe
+      probe.tick
+      probe.cancel if Time.instant - @probe_started > 15.seconds
+      return unless probe.done
+
+      if probe.success
+        show_media_info(probe.output)
+      else
+        @info.text = I18n.t!("ui.probe_error", log: probe.log[-2000..]? || probe.log)
+        @status.text = I18n.t!("ui.probe_stopped")
       end
+      @probe = nil
+      busy(false)
+    end
+
+    private def show_media_info(output : String)
+      media = MediaInfo.parse(output)
+      @duration = media.duration
+      @has_video = media.video
+      @timeline.video_size = media.video_size
+      @preview.clear(I18n.t!("ui.audio_timeline")) unless media.video
+      duration = media.duration.try { |value| Timeline.time(value) } || I18n.t!("ui.unknown")
+      @info.text = I18n.t!("ui.media_details", path: @probe_path, duration: duration, summary: media.summary)
+      @status.text = I18n.t!("ui.ready_convert")
+    rescue ex
+      @info.text = I18n.t!("ui.media_parse_error", error: ex.message.to_s)
+    end
+
+    private def tick_conversion
+      return unless job = @job
+      job.tick
+      if @last_log != job.log
+        @last_log = job.log
+        replace_read_only_text(@log, @last_log)
+      end
+      ratio = @run_duration.try { |duration| duration > 0 ? (job.seconds / duration).clamp(0.0, 0.99) : 0.0 }
+      if ratio
+        @timeline.progress = ratio
+        @progress.value = (ratio * 100).to_i
+      end
+      state = I18n.t!(job.cancelled ? "ui.job_stopping" : "ui.job_converting")
+      @status.text = if ratio
+                       I18n.t!("ui.job_progress", state: state, progress: (ratio * 100).to_i, time: Timeline.time(job.seconds), speed: job.speed)
+                     else
+                       I18n.t!("ui.job_progress_unknown", state: state, time: Timeline.time(job.seconds), speed: job.speed)
+                     end
+      @timeline.area.queue_redraw_all
+      finish_conversion(job) if job.done
+    end
+
+    private def finish_conversion(job : Job)
+      @progress.value = job.success ? 100 : 0
+      @timeline.progress = 1.0 if job.success
+      @status.text = if job.success
+                       I18n.t!("ui.complete", path: @output.text.to_s)
+                     elsif job.cancelled
+                       I18n.t!("ui.cancelled")
+                     else
+                       I18n.t!("ui.failed", code: job.exit_code.to_s)
+                     end
+      @job = nil
+      busy(false)
+    end
+
+    private def tick_preview
       @preview.tick
       if @preview_revision != @preview.revision
         @preview_revision = @preview.revision
@@ -625,11 +650,6 @@ module FFmpegGUI
       if @timeline.preview_message != @preview.message
         @timeline.preview_message = @preview.message
         @timeline.area.queue_redraw_all
-      end
-      if @closing && !@job && !@probe && !@preview.busy?
-        cleanup
-        @window.destroy
-        UIng.quit
       end
     end
 
