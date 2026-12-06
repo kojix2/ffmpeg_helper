@@ -51,7 +51,7 @@ ja:
     ready_open: "ファイルを開くか、ウィンドウにドロップしてください"
     media_placeholder: "素材の情報はここに表示されます。"
     files: "ファイル"
-    format: "出力形式"
+    output_preset: "出力プリセット"
     browse_input: "開く…"
     probe: "情報を取得"
     browse_output: "保存先…"

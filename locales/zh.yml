@@ -51,7 +51,7 @@ zh:
     ready_open: "就绪 — 打开或拖入文件"
     media_placeholder: "源文件信息将在此显示。"
     files: "文件"
-    format: "输出格式"
+    output_preset: "输出预设"
     browse_input: "浏览…"
     probe: "获取信息"
     browse_output: "浏览…"

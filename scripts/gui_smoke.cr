@@ -86,46 +86,46 @@ class FFmpegGUI::App
     duration = @duration || raise "ffprobe did not supply duration"
     @timeline.begin_drag(24.0, 1000.0)
     @timeline.drag_to(262.0, 1000.0)
-    from = FFmpegGUI::Settings.seconds(settings.start)
+    from = FFmpegGUI::FFmpeg::Conversion.seconds(settings.start)
     raise "in handle did not update settings" unless from && (from - duration * 0.25).abs < 0.002
     @timeline.begin_drag(976.0, 1000.0)
     @timeline.drag_to(738.0, 1000.0)
-    ending = FFmpegGUI::Settings.seconds(settings.finish)
+    ending = FFmpegGUI::FFmpeg::Conversion.seconds(settings.finish)
     raise "out handle did not update settings" unless ending && (ending - duration * 0.75).abs < 0.002
     command = settings.command
     @timeline.begin_drag(500.0, 1000.0)
     raise "scrubbing must not change trim" unless settings.command == command
     @timeline.seek(0.75)
     @timeline.trim_at_cursor(false)
-    raise "mark in failed" unless FFmpegGUI::Settings.seconds(settings.start) == 0.75
+    raise "mark in failed" unless FFmpegGUI::FFmpeg::Conversion.seconds(settings.start) == 0.75
   end
 
   private def check_crop
     raise "source dimensions missing" unless @timeline.video_size == {160, 120}
     @timeline.choose_crop_for_smoke
-    raise "crop coordinates are wrong" unless @timeline.crop == FFmpegGUI::Crop.new(16, 24, 80, 72)
+    raise "crop coordinates are wrong" unless @timeline.crop == FFmpegGUI::FFmpeg::Crop.new(16, 24, 80, 72)
     raise "crop not reflected in command" unless @command.text.to_s.includes?("crop=80:72:16:24:exact=1")
     raise "crop reset button was not enabled" unless @crop_reset.enabled?
     check_presets
     @mute.checked = true
-    select_preset(2)
+    select_preset(FFmpegGUI::FFmpeg::MP3)
     raise "extracted audio controls must stay enabled" unless @bitrate.enabled? && @sample_rate.enabled? && @channels.enabled?
     @mute.checked = false
-    select_preset(0)
+    select_preset(FFmpegGUI::FFmpeg::MP4_H264)
     raise "crop lost after switching formats" unless @command.text.to_s.includes?("crop=80:72:16:24:exact=1")
     @timeline.reset_crop
     raise "crop reset failed" if @timeline.crop || @command.text.to_s.includes?("crop=") || @crop_reset.enabled?
   end
 
   private def check_presets
-    FFmpegGUI::PRESETS.each_index do |index|
-      select_preset(index)
-      @preset_buttons.each_with_index do |control, i|
-        marker = i == index ? "●" : "◯"
+    FFmpegGUI::FFmpeg::PRESETS.each do |preset|
+      select_preset(preset)
+      @preset_buttons.each do |option, control|
+        marker = option == preset ? "●" : "◯"
         raise "button selection out of sync" unless control.text.to_s.starts_with?("#{marker}  ")
       end
       raise "stale command preview" unless @command.text == settings.command
-      raise "crop applied to stream copy" if index == 5 && @command.text.to_s.includes?("crop=")
+      raise "crop applied to stream copy" if preset.mode.stream_copy? && @command.text.to_s.includes?("crop=")
     end
   end
 

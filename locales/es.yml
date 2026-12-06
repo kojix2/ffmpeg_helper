@@ -51,7 +51,7 @@ es:
     ready_open: "Listo — abre o suelta un archivo"
     media_placeholder: "Aquí aparecerá la información del archivo."
     files: "Archivos"
-    format: "Formato de salida"
+    output_preset: "Perfil de salida"
     browse_input: "Buscar…"
     probe: "Ver datos"
     browse_output: "Buscar…"

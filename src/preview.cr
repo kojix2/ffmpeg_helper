@@ -1,12 +1,10 @@
 require "./job"
-require "./localization"
+require "./ffmpeg"
 
 module FFmpegGUI
   # Decode just one source frame. Coalesce scrubbing requests and discard stale
   # results so a slow decode can never replace a newer file or seek position.
   class Preview
-    WIDTH  = 480
-    HEIGHT = 270
     getter pixels : Bytes?
     getter time = 0.0
     getter revision = 0
@@ -64,20 +62,13 @@ module FFmpegGUI
         if @active != request && @changed.elapsed >= 180.milliseconds
           @active = request
           @started = Time.instant
-          @job = Job.new("ffmpeg", self.class.args(*request), frame_bytes: WIDTH * HEIGHT * 4)
+          @job = Job.new(FFmpeg::EXECUTABLE, FFmpeg::PreviewFrame.args(*request), frame_bytes: FFmpeg::PreviewFrame::FRAME_BYTES)
         end
       end
     rescue ex
       @message = I18n.t!("preview.launch_error", error: ex.message.to_s)
       @pixels = nil
       @revision += 1
-    end
-
-    def self.args(path : String, seconds : Float64) : Array(String)
-      ["-v", "error", "-nostdin", "-ss", seconds.to_s, "-i", File.expand_path(path),
-       "-map", "0:v:0", "-frames:v", "1", "-an", "-sn",
-       "-vf", "scale=#{WIDTH}:#{HEIGHT}:force_original_aspect_ratio=decrease,pad=#{WIDTH}:#{HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1",
-       "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"]
     end
   end
 end

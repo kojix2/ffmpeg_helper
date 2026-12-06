@@ -1,8 +1,9 @@
 require "uing"
-require "./command"
+require "./ffmpeg"
 require "./job"
 require "./preview"
 require "./timeline"
+require "./version"
 
 module FFmpegGUI
   class App
@@ -45,9 +46,9 @@ module FFmpegGUI
     @sidebar : UIng::Box
     @settings_box : UIng::Box
     @files : UIng::Group
-    @preset_buttons = [] of UIng::Button
+    @preset_buttons = {} of FFmpeg::OutputPreset => UIng::Button
     @icons = [] of UIng::Image
-    @preset = 0
+    @preset = FFmpeg::MP4_H264
     @duration : Float64?
     @job : Job?
     @probe : Job?
@@ -158,7 +159,7 @@ module FFmpegGUI
           false
         end
       end
-      select_preset(0)
+      select_preset(@preset)
     end
 
     def run(path : String? = nil)
@@ -188,8 +189,8 @@ module FFmpegGUI
       control
     end
 
-    private def preset_button_title(preset : Preset) : String
-      return preset.title if preset.key.in?("mp4", "hevc")
+    private def preset_button_title(preset : FFmpeg::OutputPreset) : String
+      return preset.title if preset.muxer == "mp4"
       preset.extension == "webm" ? "WebM" : preset.extension.upcase
     end
 
@@ -260,11 +261,11 @@ module FFmpegGUI
     private def build_layout
       root = UIng::Box.new(:vertical, padded: true)
       body = UIng::Box.new(:horizontal, padded: true)
-      @sidebar.append(UIng::Label.new(I18n.t!("ui.format")))
+      @sidebar.append(UIng::Label.new(I18n.t!("ui.output_preset")))
       @sidebar.append(UIng::Separator.new(:horizontal))
-      PRESETS.each_with_index do |preset, index|
-        control = button(preset_button_title(preset)) { select_preset(index) }
-        @preset_buttons << control
+      FFmpeg::PRESETS.each do |preset|
+        control = button(preset_button_title(preset)) { select_preset(preset) }
+        @preset_buttons[preset] = control
         @sidebar.append(control)
       end
       @sidebar.append(UIng::Label.new(""), true)
@@ -348,8 +349,8 @@ module FFmpegGUI
       @settings_box.append(options)
     end
 
-    private def settings : Settings
-      Settings.new.tap do |values|
+    private def settings : FFmpeg::Conversion
+      FFmpeg::Conversion.new.tap do |values|
         values.input = @input.text.to_s
         values.output = @output.text.to_s
         values.preset = @preset
@@ -365,7 +366,7 @@ module FFmpegGUI
         values.finish = @finish.text.to_s
         values.overwrite = @overwrite.checked?
         values.strip_metadata = @metadata.checked?
-        values.crop = @timeline.crop if @preset.in?(0, 1, 4, 6)
+        values.crop = @timeline.crop if @preset.video_filters?
       end
     end
 
@@ -375,41 +376,41 @@ module FFmpegGUI
       @quality_label.text = "CRF #{s.crf}"
       replace_read_only_text(@command, s.command)
       @timeline.duration = @duration || 0.0
-      @timeline.from = Settings.seconds(s.start) || 0.0
-      @timeline.ending = Settings.seconds(s.finish) || @duration || 0.0
+      @timeline.from = FFmpeg::Conversion.seconds(s.start) || 0.0
+      @timeline.ending = FFmpeg::Conversion.seconds(s.finish) || @duration || 0.0
       name = File.basename(s.input)
       @timeline.title = s.input.empty? ? I18n.t!("ui.choose_source") : (name.size > 48 ? name[0, 45] + "…" : name)
       duration = @duration.try { |value| Timeline.time(value) } || I18n.t!("ui.duration_unknown")
-      @timeline.subtitle = "#{PRESETS[@preset].title}    /    #{duration}"
+      @timeline.subtitle = "#{@preset.title}    /    #{duration}"
       @timeline.area.queue_redraw_all
     rescue ex : ArgumentError
       replace_read_only_text(@command, ex.message.to_s)
       @status.text = ex.message.to_s
     end
 
-    private def select_preset(index)
-      if index == 4 && @preset != 4
+    private def select_preset(preset : FFmpeg::OutputPreset)
+      if preset.mode.gif? && !@preset.mode.gif?
         @width.selected = 5
         @fps.selected = 5
       end
-      @preset = index
-      @preset_buttons.each_with_index do |control, i|
-        control.text = "#{i == index ? "●" : "◯"}  #{preset_button_title(PRESETS[i])}"
+      @preset = preset
+      @preset_buttons.each do |option, control|
+        control.text = "#{option == preset ? "●" : "◯"}  #{preset_button_title(option)}"
       end
-      @preset_label.text = "#{PRESETS[index].title} — #{PRESETS[index].detail}"
-      set_enabled(@quality, index.in?(0, 1, 6))
-      set_enabled(@speed, index.in?(0, 6))
-      set_enabled(@width, index.in?(0, 1, 4, 6))
-      set_enabled(@fps, index.in?(0, 1, 4, 6))
-      set_enabled(@mute, index.in?(0, 1, 5, 6))
-      @timeline.crop_editable = index.in?(0, 1, 4, 6)
+      @preset_label.text = "#{preset.title} — #{preset.detail}"
+      set_enabled(@quality, preset.crf?)
+      set_enabled(@speed, preset.encoder_preset?)
+      set_enabled(@width, preset.video_filters?)
+      set_enabled(@fps, preset.video_filters?)
+      set_enabled(@mute, preset.can_exclude_audio?)
+      @timeline.crop_editable = preset.video_filters?
       update_audio_controls
       # Keep the chosen directory and filename stem when switching formats.
       current = @output.text.to_s
       unless current.empty?
         ext = File.extname(current)
         stem = ext.empty? ? current : current[0, current.size - ext.size]
-        @output.text = "#{stem}.#{PRESETS[index].extension}"
+        @output.text = "#{stem}.#{preset.extension}"
         @suggested_output = @output.text.to_s if current == @suggested_output
       end
       suggest_output
@@ -417,8 +418,8 @@ module FFmpegGUI
     end
 
     private def update_audio_controls
-      audio = @preset.in?(2, 3, 7) || (@preset.in?(0, 1, 6) && !@mute.checked?)
-      set_enabled(@bitrate, audio && @preset.in?(0, 1, 2, 6))
+      audio = @preset.encode_audio?(@mute.checked?)
+      set_enabled(@bitrate, audio && @preset.audio_bitrate?)
       set_enabled(@sample_rate, audio)
       set_enabled(@channels, audio)
     end
@@ -498,14 +499,14 @@ module FFmpegGUI
       return if input.empty?
       current = @output.text.to_s
       if current.empty? || current == @suggested_output
-        @suggested_output = File.join(File.dirname(input), "#{File.basename(input, File.extname(input))}_converted.#{PRESETS[@preset].extension}")
+        @suggested_output = File.join(File.dirname(input), "#{File.basename(input, File.extname(input))}_converted.#{@preset.extension}")
         @output.text = @suggested_output
       end
     end
 
     private def choose_output
       if path = @window.save_file
-        path += ".#{PRESETS[@preset].extension}" if File.extname(path).empty?
+        path += ".#{@preset.extension}" if File.extname(path).empty?
         @output.text = path
         refresh
       end
@@ -520,7 +521,7 @@ module FFmpegGUI
       end
       @probe_path = path
       @probe_started = Time.instant
-      @probe = Job.new("ffprobe", ["-v", "error", "-show_format", "-show_streams", "-of", "json", File.expand_path(path)])
+      @probe = Job.new(FFmpeg::Probe::EXECUTABLE, FFmpeg::Probe.args(path))
       @status.text = I18n.t!("ui.probing")
       busy(true)
     rescue ex
@@ -533,7 +534,7 @@ module FFmpegGUI
       s = settings
       s.validate!(@duration)
       @run_duration = s.duration(@duration)
-      @job = Job.new("ffmpeg", s.args, progress: true)
+      @job = Job.new(FFmpeg::EXECUTABLE, s.args, progress: true)
       @preview.cancel
       @timeline.progress = 0.0
       @progress.value = @run_duration ? 0 : -1
@@ -592,7 +593,7 @@ module FFmpegGUI
     end
 
     private def show_media_info(output : String)
-      media = MediaInfo.parse(output)
+      media = FFmpeg::Probe.parse(output)
       @duration = media.duration
       @has_video = media.video
       @timeline.video_size = media.video_size

@@ -1,4 +1,4 @@
-require "./command"
+require "./ffmpeg"
 
 module FFmpegGUI
   class Timeline
@@ -16,13 +16,13 @@ module FFmpegGUI
     property subtitle = ""
     property preview_message = I18n.t!("preview.open_file")
     property video_size : Tuple(Int32, Int32)?
-    getter crop : Crop?
+    getter crop : FFmpeg::Crop?
     getter cursor = 0.0
     @editable = true
     @drag : Symbol?
     @crop_editable = true
     @crop_anchor : Tuple(Float64, Float64)?
-    @on_crop : Proc(Crop?, Nil)?
+    @on_crop : Proc(FFmpeg::Crop?, Nil)?
     @frame : UIng::Image?
     @frame_time = 0.0
     @handler : UIng::Area::Handler
@@ -98,7 +98,7 @@ module FFmpegGUI
       @area.queue_redraw_all
     end
 
-    def on_crop(&block : Crop? -> Nil)
+    def on_crop(&block : FFmpeg::Crop? -> Nil)
       @on_crop = block
     end
 
@@ -128,7 +128,7 @@ module FFmpegGUI
       top = Math.min(anchor[1], point[1]).round.to_i.clamp(0, source_height - 2)
       right = Math.max(anchor[0], point[0]).round.to_i.clamp(left + 2, source_width)
       bottom = Math.max(anchor[1], point[1]).round.to_i.clamp(top + 2, source_height)
-      selected = Crop.new(left, top, right - left, bottom - top)
+      selected = FFmpeg::Crop.new(left, top, right - left, bottom - top)
       return if selected == @crop
       @crop = selected
       @on_crop.try &.call(@crop)
@@ -184,8 +184,8 @@ module FFmpegGUI
       @frame.try &.free
       @frame = nil
       if frame
-        image = UIng::Image.new(Preview::WIDTH, Preview::HEIGHT)
-        image.append(frame[0], Preview::WIDTH, Preview::HEIGHT, Preview::WIDTH * 4)
+        image = UIng::Image.new(FFmpeg::PreviewFrame::WIDTH, FFmpeg::PreviewFrame::HEIGHT)
+        image.append(frame[0], FFmpeg::PreviewFrame::WIDTH, FFmpeg::PreviewFrame::HEIGHT, FFmpeg::PreviewFrame::STRIDE)
         @frame = image
         @frame_time = frame[1]
       end
@@ -233,14 +233,14 @@ module FFmpegGUI
       preview_width = (area_width - 64) * 0.62
       preview_height = area_height - 104
       return if preview_width <= 0 || preview_height <= 0
-      display_scale = Math.min(preview_width / Preview::WIDTH, preview_height / Preview::HEIGHT)
-      frame_x = 24 + (preview_width - Preview::WIDTH * display_scale) / 2
-      frame_y = 40 + (preview_height - Preview::HEIGHT * display_scale) / 2
-      source_scale = Math.min(Preview::WIDTH / source_width, Preview::HEIGHT / source_height)
+      display_scale = Math.min(preview_width / FFmpeg::PreviewFrame::WIDTH, preview_height / FFmpeg::PreviewFrame::HEIGHT)
+      frame_x = 24 + (preview_width - FFmpeg::PreviewFrame::WIDTH * display_scale) / 2
+      frame_y = 40 + (preview_height - FFmpeg::PreviewFrame::HEIGHT * display_scale) / 2
+      source_scale = Math.min(FFmpeg::PreviewFrame::WIDTH / source_width, FFmpeg::PreviewFrame::HEIGHT / source_height)
       picture_width = source_width * source_scale * display_scale
       picture_height = source_height * source_scale * display_scale
-      {frame_x + (Preview::WIDTH - source_width * source_scale) * display_scale / 2,
-       frame_y + (Preview::HEIGHT - source_height * source_scale) * display_scale / 2,
+      {frame_x + (FFmpeg::PreviewFrame::WIDTH - source_width * source_scale) * display_scale / 2,
+       frame_y + (FFmpeg::PreviewFrame::HEIGHT - source_height * source_scale) * display_scale / 2,
        picture_width, picture_height}
     end
 
@@ -293,8 +293,8 @@ module FFmpegGUI
       preview_w = (w - 64) * 0.62
       rect(ctx, 24, 40, preview_w, preview_h, {0.025, 0.035, 0.055, 1.0})
       if frame = @frame
-        scale = Math.min(preview_w / Preview::WIDTH, preview_h / Preview::HEIGHT)
-        iw, ih = Preview::WIDTH * scale, Preview::HEIGHT * scale
+        scale = Math.min(preview_w / FFmpeg::PreviewFrame::WIDTH, preview_h / FFmpeg::PreviewFrame::HEIGHT)
+        iw, ih = FFmpeg::PreviewFrame::WIDTH * scale, FFmpeg::PreviewFrame::HEIGHT * scale
         ctx.draw_image(frame, 24 + (preview_w - iw) / 2, 40 + (preview_h - ih) / 2, iw, ih)
         draw_crop(ctx, w, h)
       else

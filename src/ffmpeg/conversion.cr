@@ -1,30 +1,4 @@
-require "json"
-require "./localization"
-
-module FFmpegGUI
-  VERSION = {{ `shards version #{__DIR__}/..`.chomp.stringify }}
-
-  record Preset, key : String, extension : String do
-    def title : String
-      I18n.t!("presets.#{key}.title")
-    end
-
-    def detail : String
-      I18n.t!("presets.#{key}.detail")
-    end
-  end
-
-  PRESETS = [
-    Preset.new("mp4", "mp4"),
-    Preset.new("webm", "webm"),
-    Preset.new("mp3", "mp3"),
-    Preset.new("wav", "wav"),
-    Preset.new("gif", "gif"),
-    Preset.new("mkv", "mkv"),
-    Preset.new("hevc", "mp4"),
-    Preset.new("flac", "flac"),
-  ]
-
+module FFmpegGUI::FFmpeg
   record Crop, x : Int32, y : Int32, width : Int32, height : Int32 do
     def valid? : Bool
       x >= 0 && y >= 0 && width >= 2 && height >= 2
@@ -35,12 +9,12 @@ module FFmpegGUI
     end
   end
 
-  class Settings
+  class Conversion
     VALUELESS_OPTIONS = ["-hide_banner", "-nostdin", "-y", "-n", "-nostats", "-an", "-vn"]
 
     property input = ""
     property output = ""
-    property preset = 0
+    property preset = MP4_H264
     property crf = 23
     property speed = "medium"
     property width = 0
@@ -71,8 +45,8 @@ module FFmpegGUI
     end
 
     def duration(total : Float64?) : Float64?
-      from = Settings.seconds(start) || 0.0
-      ending = Settings.seconds(finish) || total
+      from = Conversion.seconds(start) || 0.0
+      ending = Conversion.seconds(finish) || total
       ending.try { |value| value - from }
     end
 
@@ -89,13 +63,13 @@ module FFmpegGUI
       same ||= File.exists?(output) && File.same?(input, output, follow_symlinks: true)
       raise ArgumentError.new(I18n.t!("settings.distinct_files")) if same
       raise ArgumentError.new(I18n.t!("settings.output_exists")) if File.exists?(output) && !overwrite?
-      expected = ".#{PRESETS[preset].extension}"
+      expected = ".#{preset.extension}"
       raise ArgumentError.new(I18n.t!("settings.extension", extension: expected)) unless File.extname(output).downcase == expected
     end
 
     private def validate_trim!(total : Float64?)
-      from = Settings.seconds(start) || 0.0
-      ending = Settings.seconds(finish)
+      from = Conversion.seconds(start) || 0.0
+      ending = Conversion.seconds(finish)
       raise ArgumentError.new(I18n.t!("settings.end_after_start")) if ending && ending <= from
       raise ArgumentError.new(I18n.t!("settings.start_after_duration")) if total && from >= total
       raise ArgumentError.new(I18n.t!("settings.end_after_duration")) if total && ending && ending > total + 0.05
@@ -105,24 +79,24 @@ module FFmpegGUI
       validate_crop!
       args = ["-hide_banner", "-nostdin", overwrite? ? "-y" : "-n", "-progress", "pipe:1", "-nostats"]
       append_input_options(args)
-      case preset
-      when 0, 1, 6
+      case preset.mode
+      when .video?
         append_video_encoding(args)
-      when 2, 3, 7
+      when .audio?
         append_audio_encoding(args)
-      when 4
+      when .gif?
         append_gif_encoding(args)
-      when 5
+      when .stream_copy?
         args.concat(["-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy"])
         args << "-an" if mute?
       end
       args.concat(["-map_metadata", "-1"]) if strip_metadata?
-      args << File.expand_path(output.empty? ? "output.#{PRESETS[preset].extension}" : output)
+      args << File.expand_path(output.empty? ? "output.#{preset.extension}" : output)
     end
 
     private def append_input_options(args : Array(String))
-      from = Settings.seconds(start) || 0.0
-      ending = Settings.seconds(finish)
+      from = Conversion.seconds(start) || 0.0
+      ending = Conversion.seconds(finish)
       raise ArgumentError.new(I18n.t!("settings.end_after_start")) if ending && ending <= from
       args.concat(["-ss", from.to_s]) if from > 0
       args.concat(["-i", File.expand_path(input.empty? ? "input.mp4" : input)])
@@ -131,20 +105,13 @@ module FFmpegGUI
 
     private def validate_crop!
       return unless selected = crop
-      raise ArgumentError.new(I18n.t!("settings.crop_requires_reencoding")) unless preset.in?(0, 1, 4, 6)
+      raise ArgumentError.new(I18n.t!("settings.crop_requires_reencoding")) unless preset.video_filters?
       raise ArgumentError.new(I18n.t!("settings.crop_invalid")) unless selected.valid?
     end
 
     private def append_video_encoding(args : Array(String))
       args.concat(["-map", "0:v:0", "-map", "0:a:0?"])
-      case preset
-      when 0
-        args.concat(["-c:v", "libx264", "-preset", speed, "-crf", crf.to_s, "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
-      when 1
-        args.concat(["-c:v", "libvpx-vp9", "-crf", crf.to_s, "-b:v", "0", "-pix_fmt", "yuv420p"])
-      else
-        args.concat(["-c:v", "libx265", "-preset", speed, "-crf", crf.to_s, "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-tag:v", "hvc1"])
-      end
+      append_video_codec_options(args)
       filters = [] of String
       if selected = crop
         filters << selected.filter
@@ -152,19 +119,30 @@ module FFmpegGUI
       filters << (width > 0 ? "scale=#{width}:-2" : "scale=trunc(iw/2)*2:trunc(ih/2)*2")
       filters << "fps=#{fps}" if fps > 0
       args.concat(["-vf", filters.join(',')])
-      if mute?
-        args << "-an"
+      if (encoder = preset.audio_encoder) && preset.encode_audio?(mute?)
+        append_audio_codec_options(args, encoder)
       else
-        args.concat(["-c:a", preset == 1 ? "libopus" : "aac", "-b:a", "#{audio_bitrate}k"])
-        append_audio_options(args)
+        args << "-an"
+      end
+    end
+
+    private def append_video_codec_options(args : Array(String))
+      encoder = preset.video_encoder || raise "Missing video encoder in preset #{preset.key}"
+      args.concat(["-c:v", encoder])
+      args.concat(["-preset", speed]) if preset.encoder_preset?
+      args.concat(["-crf", crf.to_s]) if preset.crf?
+      args.concat(["-b:v", "0"]) if encoder == "libvpx-vp9"
+      args.concat(["-pix_fmt", "yuv420p"])
+      if preset.muxer == "mp4"
+        args.concat(["-movflags", "+faststart"])
+        args.concat(["-tag:v", "hvc1"]) if encoder == "libx265"
       end
     end
 
     private def append_audio_encoding(args : Array(String))
-      codec = {2 => "libmp3lame", 3 => "pcm_s16le", 7 => "flac"}[preset]
-      args.concat(["-map", "0:a:0", "-vn", "-c:a", codec])
-      args.concat(["-b:a", "#{audio_bitrate}k"]) if preset == 2
-      append_audio_options(args)
+      encoder = preset.audio_encoder || raise "Missing audio encoder in preset #{preset.key}"
+      args.concat(["-map", "0:a:0", "-vn"])
+      append_audio_codec_options(args, encoder)
     end
 
     private def append_gif_encoding(args : Array(String))
@@ -178,14 +156,16 @@ module FFmpegGUI
       args.concat(["-map", "0:v:0", "-an", "-vf", filters.join(','), "-loop", "0"])
     end
 
-    private def append_audio_options(args : Array(String))
+    private def append_audio_codec_options(args : Array(String), encoder : String)
+      args.concat(["-c:a", encoder])
+      args.concat(["-b:a", "#{audio_bitrate}k"]) if preset.audio_bitrate?
       args.concat(["-ar", audio_sample_rate.to_s]) if audio_sample_rate > 0
       args.concat(["-ac", audio_channels.to_s]) if audio_channels > 0
     end
 
     def command : String
       arguments = args
-      lines = ["ffmpeg"]
+      lines = [EXECUTABLE]
       index = 0
       while index < arguments.size - 1
         option = arguments[index]
@@ -203,33 +183,6 @@ module FFmpegGUI
       {% else %}
         lines.join(" \\\n  ")
       {% end %}
-    end
-  end
-
-  record MediaInfo, duration : Float64?, summary : String, video : Bool = false,
-    video_width : Int32? = nil, video_height : Int32? = nil do
-    def video_size : Tuple(Int32, Int32)?
-      if (width = video_width) && (height = video_height)
-        {width, height}
-      end
-    end
-
-    def self.parse(text : String) : self
-      json = JSON.parse(text)
-      duration = json["format"]?.try(&.["duration"]?).try(&.as_s?).try(&.to_f64?)
-      duration = nil unless duration && duration.finite? && duration > 0
-      streams = json["streams"]?.try(&.as_a?) || [] of JSON::Any
-      descriptions = streams.map do |stream|
-        type = stream["codec_type"]?.try(&.as_s?) || "?"
-        type = I18n.t!("media.#{type}") if type == "video" || type == "audio"
-        codec = stream["codec_name"]?.try(&.as_s?) || "?"
-        size = type == "video" ? "  #{stream["width"]?} × #{stream["height"]?}" : ""
-        "#{type}: #{codec}#{size}"
-      end
-      first_video = streams.find { |stream| stream["codec_type"]?.try(&.as_s?) == "video" }
-      width = first_video.try(&.["width"]?.try(&.as_i?))
-      height = first_video.try(&.["height"]?.try(&.as_i?))
-      new(duration, descriptions.join("\n"), !first_video.nil?, width, height)
     end
   end
 end

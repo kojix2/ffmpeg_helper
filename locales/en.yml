@@ -51,7 +51,7 @@ en:
     ready_open: "Ready — open or drop a file"
     media_placeholder: "Source information will appear here."
     files: "Files"
-    format: "Output format"
+    output_preset: "Output preset"
     browse_input: "Browse…"
     probe: "Get Info"
     browse_output: "Browse…"

@@ -24,7 +24,7 @@ if ENV["FFMPEG_INTEGRATION"]? == "1"
         begin
           preview.request(source.path, 0.0)
           first = await_preview(preview, 0.0).dup
-          first.size.should eq(FFmpegGUI::Preview::WIDTH * FFmpegGUI::Preview::HEIGHT * 4)
+          first.size.should eq(FFmpegGUI::FFmpeg::PreviewFrame::FRAME_BYTES)
           preview.request(source.path, 1.0)
           await_preview(preview, 1.0)
           preview.pixels.should_not eq(first)
@@ -51,7 +51,7 @@ if ENV["FFMPEG_INTEGRATION"]? == "1"
 
     it "handles an undecodable input without publishing a partial image" do
       File.tempfile("uing-not-media", ".mp4") do |source|
-        job = FFmpegGUI::Job.new("ffmpeg", FFmpegGUI::Preview.args(source.path, 0.0), frame_bytes: 480 * 270 * 4)
+        job = FFmpegGUI::Job.new("ffmpeg", FFmpegGUI::FFmpeg::PreviewFrame.args(source.path, 0.0), frame_bytes: FFmpegGUI::FFmpeg::PreviewFrame::FRAME_BYTES)
         started = Time.instant
         until job.done
           job.tick

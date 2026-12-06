@@ -1,6 +1,6 @@
 require "spec"
 require "yaml"
-require "../src/command"
+require "../src/ffmpeg"
 
 private def translations(node : YAML::Any, prefix = "", result = {} of String => String) : Hash(String, String)
   if children = node.as_h?
@@ -67,23 +67,23 @@ describe FFmpegGUI::Localization do
   end
 
   it "translates preset names and validation errors without changing command arguments" do
-    settings = FFmpegGUI::Settings.new
-    settings.preset = 2
+    settings = FFmpegGUI::FFmpeg::Conversion.new
+    settings.preset = FFmpegGUI::FFmpeg::MP3
     args = settings.args
     I18n.with_locale(:en) do
-      FFmpegGUI::PRESETS[2].title.should eq("MP3 / Audio")
+      FFmpegGUI::FFmpeg::MP3.title.should eq("MP3 / Audio")
       expect_raises(ArgumentError, "Choose an input file.") { settings.validate! }
     end
     I18n.with_locale(:ja) do
-      FFmpegGUI::PRESETS[2].title.should eq("MP3 / 音声抽出")
+      FFmpegGUI::FFmpeg::MP3.title.should eq("MP3 / 音声抽出")
       expect_raises(ArgumentError, "入力ファイルを選択してください。") { settings.validate! }
     end
     I18n.with_locale(:zh) do
-      FFmpegGUI::PRESETS[2].title.should eq("MP3 / 提取音频")
+      FFmpegGUI::FFmpeg::MP3.title.should eq("MP3 / 提取音频")
       expect_raises(ArgumentError, "请选择输入文件。") { settings.validate! }
     end
     I18n.with_locale(:es) do
-      FFmpegGUI::PRESETS[2].title.should eq("MP3 / Audio")
+      FFmpegGUI::FFmpeg::MP3.title.should eq("MP3 / Audio")
       expect_raises(ArgumentError, "Selecciona un archivo de entrada.") { settings.validate! }
     end
     settings.args.should eq(args)
